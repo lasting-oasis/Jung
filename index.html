@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jung in Plain Language</title>
+<meta name="description" content="A 3D page-turning digital book that explains Carl Jung's ideas on the self, the shadow and God in plain language, in English and Spanish. Readers flip pages, switch language, have chapters read aloud and keep a bookmark.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 7q7-3 13 1 6-4 13-1v18q-7-3-13 1-6-4-13-1z' fill='%23f6eedd' stroke='%238a5a2b' stroke-width='2'/%3E%3Cpath d='M16 8v18' stroke='%238a5a2b' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; height: 100%; background: #17110d; color: #f3e9d6; font-family: Georgia, "Times New Roman", serif; overflow: hidden; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+         background: #241a13; border-bottom: 1px solid #3c2c1f; box-sizing: border-box; z-index: 2; flex-wrap: nowrap; overflow-x: auto; }
+  #bar { scrollbar-width: none; } #bar::-webkit-scrollbar { display: none; } #bar > * { flex: none; white-space: nowrap; } #bar > select { flex: 0 1 auto; min-width: 90px; }
+  #bar .t { font-size: 16px; white-space: nowrap; margin-right: 6px; opacity: .9; }
+  button, select { font: inherit; font-size: 14px; background: #3a2a1d; color: #f3e9d6; border: 1px solid #5a4230; border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  button:hover, select:hover { background: #4a3626; }
+  button.on { background: #8a5a2b; border-color: #b07a40; }
+  select#toc { max-width: 260px; }
+  select#voice { max-width: 220px; }
+  #rate { width: 80px; }
+  #info { font-size: 13px; opacity: .75; white-space: nowrap; margin-left: auto; }
+  #stage { position: fixed; top: 59px; left: 0; right: 0; bottom: 0; }
+  #stage canvas { display: block; }
+  #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: rgba(36,26,19,.95); border: 1px solid #5a4230;
+           padding: 10px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .4s; pointer-events: none; max-width: 80vw; text-align: center; }
+  #toast.show { opacity: 1; }
+  #prog { position: fixed; top: 56px; left: 0; right: 0; height: 3px; background: #3c2c1f; z-index: 2; }
+  #prog i { display: block; height: 100%; width: 0; background: #b07a40; transition: width .4s; }
+  #stage canvas { touch-action: pan-y; }
+  @media (max-width: 900px) { #bar .t { display: none; } }
+  @media (max-width: 700px) {
+    #bar { height: 96px; flex-wrap: wrap; align-content: center; gap: 8px 6px; padding: 0 8px; }
+    #bar .t, #bar #info, #bar #full { display: none; }
+    #bar > select#toc, #bar > select#voice { flex: 1 1 0; min-width: 0; max-width: none; }
+    #bar #lang { order: 1; } #bar #prev { order: 2; } #bar #next { order: 3; }
+    #bar::after { content: ""; order: 4; flex: 0 0 100%; height: 0; margin-top: -8px; }
+    #bar #play { order: 5; } #bar #voice { order: 6; } #bar #rate { order: 7; width: 56px; } #bar #zout { order: 8; } #bar #zin { order: 9; }
+    #prog { top: 96px; } #stage { top: 99px; }
+  }
+  #err { position: fixed; top: 80px; left: 20px; right: 20px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="t" id="btitle"></span>
+  <select id="toc" title="Chapters"></select>
+  <button id="prev" title="Previous page (Left arrow)">&#9664;</button>
+  <button id="next" title="Next page (Right arrow)">&#9654;</button>
+  <button id="play" title="Read aloud (Space)"></button>
+  <select id="voice" title="Voice"></select>
+  <input id="rate" type="range" min="0.7" max="1.4" step="0.05" value="1" title="Reading speed">
+  <button id="zout" title="Smaller text (-)">A&minus;</button>
+  <button id="zin" title="Larger text (+)">A+</button>
+  <button id="lang"></button>
+  <button id="full" title="Full screen">&#x26F6;</button>
+  <span id="info"></span>
+</div>
+<div id="prog"><i id="progi"></i></div>
+<div id="stage"></div>
+<div id="toast"></div>
+<script src="vendor/three.min.js"></script>
+<script src="book-data.js" charset="utf-8"></script>
+<script>
+(function () {
+  var B = window.BOOK;
+  if (!B || !window.THREE) {
+    document.body.insertAdjacentHTML('beforeend', '<div id="err">' + (!B ? 'Could not load the book text (book-data.js). Check the connection and reload.' : 'Could not load vendor/three.min.js. Check the connection and reload.') + '</div>');
+    return;
+  }
+  var UI = {
+    en: { chapter: 'Chapter', part: 'Part', contents: 'Contents', play: '\u25B6 Read aloud', pause: '\u275A\u275A Pause', page: 'Page', other: 'Espa\u00f1ol',
+          back: 'Welcome back: continuing at ', hint: 'For the most natural voice, open this page in Microsoft Edge and pick a voice marked Natural.',
+          noVoice: 'This device has no English voice for reading aloud. Try Microsoft Edge, or add a voice in the device settings.',
+          voiceErr: 'That voice could not play. Pick another voice and press Read aloud again.',
+          noGl: 'This book needs 3D graphics (WebGL), which are turned off or missing in this browser. Try another browser, or turn on hardware acceleration in its settings.' },
+    es: { chapter: 'Cap\u00edtulo', part: 'Parte', contents: 'Contenido', play: '\u25B6 Leer en voz alta', pause: '\u275A\u275A Pausa', page: 'P\u00e1gina', other: 'English',
+          back: 'Bienvenido de nuevo: contin\u00faa en ', hint: 'Para la voz m\u00e1s natural, abre esta p\u00e1gina en Microsoft Edge y elige una voz marcada Natural.',
+          noVoice: 'Este dispositivo no tiene una voz en espa\u00f1ol para leer en voz alta. Prueba Microsoft Edge o a\u00f1ade una voz en los ajustes del dispositivo.',
+          voiceErr: 'No se pudo usar esa voz. Elige otra y pulsa de nuevo Leer en voz alta.',
+          noGl: 'Este libro necesita gr\u00e1ficos 3D (WebGL), que est\u00e1n desactivados o no existen en este navegador. Prueba otro navegador o activa la aceleraci\u00f3n por hardware.' }
+  };
+  var KEY = 'jungBook.v1';
+  var st = {};
+  try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { st = {}; }
+  st.pos = st.pos || {}; st.voice = st.voice || {}; st.rate = st.rate || 1;
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+
+  var lang = (st.lang === 'es' && B.es.chapters.length) ? 'es' : 'en';
+
+  // ---------- layout: markdown -> pages ----------
+  var TW = 1000, TH = 1380, ZL = [0.85, 1, 1.2, 1.45, 1.75];
+  var Z = ZL.indexOf(st.zoom) >= 0 ? st.zoom : (window.innerWidth < 600 ? 1.45 : 1);
+  var PW, PH, M, TOP, BOTTOM;
+  function metrics() { PW = TW / Z; PH = TH / Z; M = 92 / Z; TOP = 140 / Z; BOTTOM = PH - 110 / Z; }
+  metrics();
+  var F = { body: '31px Georgia, "Times New Roman", serif', ital: 'italic 31px Georgia, serif', h2: 'bold 34px Georgia, serif',
+            label: 'italic 26px Georgia, serif', title: 'bold 48px Georgia, serif', big: 'bold 60px Georgia, serif' };
+  var meas = document.createElement('canvas').getContext('2d');
+
+  function clean(s) { return s.replace(/\*\*|__|\*|`/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim(); }
+  function parseMd(md) {
+    var out = [], buf = [];
+    function flush() { if (buf.length) { out.push({ t: 'p', s: clean(buf.join(' ')) }); buf = []; } }
+    (md || '').split(/\r?\n/).forEach(function (line) {
+      var l = line.trim();
+      if (!l || /^(-{3,}|\*{3,})$/.test(l)) { flush(); return; }
+      var m;
+      if ((m = l.match(/^#{1,6}\s+(.*)$/))) { flush(); out.push({ t: 'h', s: clean(m[1]) }); return; }
+      if ((m = l.match(/^[-*+]\s+(.*)$/)) || (m = l.match(/^\d+[.)]\s+(.*)$/))) { flush(); out.push({ t: 'li', s: clean(m[1]) }); return; }
+      if ((m = l.match(/^>\s?(.*)$/))) { flush(); out.push({ t: 'q', s: clean(m[1]) }); return; }
+      buf.push(l);
+    });
+    flush();
+    return out;
+  }
+  function wrap(text, font, maxW) {
+    meas.font = font;
+    var words = text.split(/\s+/), lines = [], cur = '';
+    words.forEach(function (w) {
+      if (!w) return;
+      var test = cur ? cur + ' ' + w : w;
+      if (meas.measureText(test).width > maxW && cur) { lines.push(cur); cur = w; } else cur = test;
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+
+  var pages = [], chapterStart = {};
+  function buildPages() {
+    var L = B[lang], U = UI[lang];
+    pages = []; chapterStart = {};
+    var pg = null, y = 0;
+    function newPage(ch, head) { pg = { ch: ch, head: head || '', items: [], text: [] }; pages.push(pg); y = TOP; }
+    function centered(lines, font, lh, color) {
+      lines.forEach(function (s) { pg.items.push({ s: s, font: font, x: PW / 2, y: y, align: 'center', color: color }); y += lh; });
+    }
+    function flow(text, font, lh, indent, before, color, speak) {
+      var lines = wrap(text, font, PW - 2 * M - indent);
+      y += before;
+      lines.forEach(function (s, i) {
+        if (y + lh > BOTTOM) { newPage(pg.ch, pg.head); }
+        pg.items.push({ s: s, font: font, x: M + indent, y: y, color: color });
+        if (speak !== false) pg.text.push(s);
+        y += lh;
+      });
+    }
+    // title page
+    newPage(-1, '');
+    y = PH * 0.3; centered(wrap(L.title, F.big, PW - 2 * M), F.big, 76, '#3a2414');
+    y += 40; centered(['C. G. Jung'], F.label, 40, '#7a6048');
+    pg.text.push(L.title);
+    // contents
+    newPage(-1, U.contents);
+    centered([U.contents], F.title, 64, '#3a2414'); y += 20;
+    var lastPart = -1;
+    L.chapters.forEach(function (c) {
+      if (c.part && c.part !== lastPart) { lastPart = c.part; flow(U.part + ' ' + c.part + ': ' + c.partTitle, F.h2, 46, 0, 18, '#5a3418', false); }
+      flow((c.n ? c.n + '. ' : '') + c.title, F.body, 44, c.n ? 24 : 0, 2, null, false);
+    });
+    // chapters
+    lastPart = -1;
+    L.chapters.forEach(function (c, ci) {
+      if (c.part && c.part !== lastPart) {
+        lastPart = c.part;
+        newPage(ci, '');
+        y = PH * 0.36; centered([U.part + ' ' + c.part], F.label, 60, '#7a6048');
+        centered(wrap(c.partTitle, F.big, PW - 2 * M), F.big, 76, '#3a2414');
+        pg.text.push(U.part + ' ' + c.part + '. ' + c.partTitle + '.');
+      }
+      newPage(ci, c.title);
+      chapterStart[ci] = pages.length - 1;
+      y = TOP + 60 / Z;
+      if (c.n) { centered([U.chapter + ' ' + c.n], F.label, 50, '#7a6048'); pg.text.push(U.chapter + ' ' + c.n + '.'); }
+      var tl = wrap(c.title, F.title, PW - 2 * M);
+      centered(tl, F.title, 62, '#3a2414'); pg.text.push(c.title + '.');
+      y += 40;
+      parseMd(c.md).forEach(function (b) {
+        if (b.t === 'h') { if (y + 140 > BOTTOM) newPage(ci, c.title); flow(b.s, F.h2, 48, 0, 26, '#5a3418'); pg.text.push('.'); y += 6; }
+        else if (b.t === 'li') { flow('\u2022 ' + b.s, F.body, 48, 22, 6); if (!/[.!?:;]$/.test(b.s)) pg.text.push('.'); }
+        else if (b.t === 'q') flow(b.s, F.ital, 48, 40, 14, '#4a3a2c');
+        else flow(b.s, F.body, 48, 0, 16);
+      });
+    });
+    if (pages.length % 2) newPage(-1, '');
+  }
+
+  // ---------- drawing a page ----------
+  function drawPage(ctx, i) {
+    var left = (i % 2 === 0);
+    ctx.fillStyle = '#f6eedd'; ctx.fillRect(0, 0, PW, PH);
+    var g = ctx.createLinearGradient(left ? PW : 0, 0, left ? PW - 140 : 140, 0);
+    g.addColorStop(0, 'rgba(90,60,30,0.28)'); g.addColorStop(1, 'rgba(90,60,30,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, PW, PH);
+    var p = pages[i];
+    if (!p) return;
+    ctx.textBaseline = 'alphabetic';
+    if (p.head && i !== chapterStart[p.ch] && i !== 1) {
+      ctx.font = F.label; ctx.fillStyle = '#9a8068'; ctx.textAlign = 'center';
+      var h = p.head; meas.font = F.label;
+      while (meas.measureText(h).width > PW - 2 * M && h.length > 4) h = h.slice(0, -2);
+      if (h !== p.head) h = h.trim() + '\u2026';
+      ctx.fillText(h, PW / 2, 80 / Z);
+    }
+    p.items.forEach(function (it) {
+      ctx.font = it.font; ctx.fillStyle = it.color || '#2b2118'; ctx.textAlign = it.align || 'left';
+      ctx.fillText(it.s, it.x, it.y);
+    });
+    if (i > 1) { ctx.font = F.label; ctx.fillStyle = '#9a8068'; ctx.textAlign = 'center'; ctx.fillText(String(i - 1), PW / 2, PH - 50 / Z); }
+  }
+
+  // ---------- three.js scene ----------
+  var stage = document.getElementById('stage');
+  var renderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true }); }
+  catch (e) {
+    var msg = document.createElement('div'); msg.id = 'err'; msg.textContent = UI[lang].noGl;
+    document.getElementById('bar').style.display = 'none'; document.body.appendChild(msg);
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  stage.appendChild(renderer.domElement);
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x17110d);
+  var camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+  var dl = new THREE.DirectionalLight(0xffe2c0, 1.1); dl.position.set(2, -3, 6); scene.add(dl);
+
+  var W = 1.0, H = W * PH / PW;
+  var cover = new THREE.Mesh(new THREE.BoxGeometry(2 * W + 0.1, H + 0.1, 0.06), new THREE.MeshStandardMaterial({ color: 0x4a2516, roughness: 0.8 }));
+  cover.position.z = -0.05; scene.add(cover);
+  var block = new THREE.Mesh(new THREE.BoxGeometry(2 * W, H, 0.035), new THREE.MeshStandardMaterial({ color: 0xe8dcc3, roughness: 1 }));
+  block.position.z = -0.018; scene.add(block);
+  var desk = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: 0x2a1c12, roughness: 1 }));
+  desk.position.z = -0.09; scene.add(desk);
+
+  function pageMat(side) { return new THREE.MeshBasicMaterial({ color: 0xffffff, side: side || THREE.FrontSide }); }
+  var leftMat = pageMat(), rightMat = pageMat();
+  var leftPage = new THREE.Mesh(new THREE.PlaneGeometry(W, H), leftMat); leftPage.position.set(-W / 2, 0, 0.001); scene.add(leftPage);
+  var rightPage = new THREE.Mesh(new THREE.PlaneGeometry(W, H), rightMat); rightPage.position.set(W / 2, 0, 0.001); scene.add(rightPage);
+
+  var frontGeo = new THREE.PlaneGeometry(W, H, 40, 1); frontGeo.translate(W / 2, 0, 0);
+  var backGeo = frontGeo.clone();
+  var uv = backGeo.getAttribute('uv');
+  for (var k = 0; k < uv.count; k++) uv.setX(k, 1 - uv.getX(k));
+  backGeo.setAttribute('position', frontGeo.getAttribute('position'));
+  var base = Float32Array.from(frontGeo.getAttribute('position').array);
+  var frontMat = pageMat(THREE.FrontSide), backMat = pageMat(THREE.BackSide);
+  var pivot = new THREE.Group(); pivot.position.z = 0.006; pivot.visible = false;
+  pivot.add(new THREE.Mesh(frontGeo, frontMat)); pivot.add(new THREE.Mesh(backGeo, backMat));
+  scene.add(pivot);
+
+  function bend(t) {
+    var pos = frontGeo.getAttribute('position'), a = pos.array, s = Math.sin(Math.PI * t);
+    for (var v = 0; v < pos.count; v++) {
+      var x0 = base[3 * v], f = x0 / W;
+      a[3 * v] = x0 * (1 - 0.06 * s * f);
+      a[3 * v + 2] = -0.22 * s * f * f;
+    }
+    pos.needsUpdate = true;
+    pivot.rotation.y = -t * Math.PI;
+  }
+
+  var texCache = new Map();
+  var maxAniso = renderer.capabilities.getMaxAnisotropy();
+  function tex(i) {
+    if (texCache.has(i)) { var t0 = texCache.get(i); texCache.delete(i); texCache.set(i, t0); return t0; }
+    var c = document.createElement('canvas'); c.width = TW; c.height = TH;
+    var cx = c.getContext('2d'); cx.scale(Z, Z);
+    drawPage(cx, i);
+    var t = new THREE.CanvasTexture(c);
+    if ('colorSpace' in t) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = maxAniso;
+    texCache.set(i, t);
+    while (texCache.size > 14) { var first = texCache.keys().next().value; texCache.get(first).dispose(); texCache.delete(first); }
+    return t;
+  }
+  function clearTex() { texCache.forEach(function (t) { t.dispose(); }); texCache.clear(); }
+  function setMap(mat, i) { mat.map = tex(i); mat.needsUpdate = true; }
+
+  // side: which page of the open spread the reader is on (0 left, 1 right)
+  var single = false, side = 0, camX = 0, camD = 5;
+  function resize() {
+    var w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    var half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    var was = single;
+    single = w / h < 1.05;
+    camD = Math.max(((single ? W / 2 + 0.06 : W + 0.16)) / (half * camera.aspect), (H / 2 + 0.14) / half);
+    camera.updateProjectionMatrix();
+    placeCam(true);
+    if (was !== single && pages.length) show();
+  }
+  function placeCam(snap) {
+    var target = single ? (side ? W / 2 : -W / 2) : 0;
+    camX = snap ? target : camX + (target - camX) * 0.14;
+    camera.position.set(camX, -0.35, camD);
+    camera.lookAt(camX, -0.02, 0);
+  }
+  window.addEventListener('resize', resize);
+
+  // ---------- navigation ----------
+  var spread = 0, anim = null;
+  function maxSpread() { return Math.max(0, Math.ceil(pages.length / 2) - 1); }
+  function curCh() {
+    var p = single ? pages[2 * spread + side] : (pages[2 * spread + 1] && pages[2 * spread + 1].ch >= 0 ? pages[2 * spread + 1] : pages[2 * spread]);
+    return p ? p.ch : -1;
+  }
+  // The page count depends on text size and screen, so the bookmark also keeps how far into the chapter it is.
+  function chLen(c) { return Math.max(1, (chapterStart[c + 1] === undefined ? pages.length : chapterStart[c + 1]) - chapterStart[c]); }
+  function savePos() {
+    var p = 2 * spread + side, ch = pages[p] ? pages[p].ch : -1;
+    st.pos[lang] = { page: p, ch: ch, n: pages.length, frac: ch >= 0 ? Math.max(0, p - chapterStart[ch]) / chLen(ch) : 0 };
+  }
+  function posPage(s) {
+    if (!s) return 0;
+    if ((!s.n || s.n === pages.length) && pages[s.page]) return s.page;
+    if (s.ch >= 0 && chapterStart[s.ch] !== undefined) return chapterStart[s.ch] + Math.min(chLen(s.ch) - 1, Math.round((s.frac || 0) * chLen(s.ch)));
+    return Math.min(s.page || 0, 1);
+  }
+  function show() {
+    setMap(leftMat, 2 * spread); setMap(rightMat, 2 * spread + 1);
+    tex(2 * spread + 2); tex(2 * spread + 3);
+    var ch = curCh(); if (ch >= 0) toc.value = String(ch); else toc.value = '-1';
+    var cur = 2 * spread + (single ? side : 0);
+    info.textContent = UI[lang].page + ' ' + Math.max(1, cur - 1) + ' / ' + (pages.length - 2);
+    progi.style.width = (100 * Math.min(1, (cur + (single ? 0 : 1)) / Math.max(1, pages.length - 1))) + '%';
+    st.lang = lang; savePos(); save();
+  }
+  function flip(dir, done) {
+    if (anim) return false;
+    if (dir > 0 && spread >= maxSpread()) return false;
+    if (dir < 0 && spread <= 0) return false;
+    if (dir > 0) {
+      frontMat.map = tex(2 * spread + 1); backMat.map = tex(2 * spread + 2); setMap(rightMat, 2 * spread + 3);
+    } else {
+      frontMat.map = tex(2 * spread - 1); backMat.map = tex(2 * spread); setMap(leftMat, 2 * spread - 2);
+    }
+    frontMat.needsUpdate = backMat.needsUpdate = true;
+    bend(dir > 0 ? 0 : 1); pivot.visible = true;
+    anim = { dir: dir, start: performance.now(), dur: 750, done: done };
+    return true;
+  }
+  function goSpread(s) { if (anim) return; spread = Math.max(0, Math.min(maxSpread(), s)); show(); }
+  function goPage(p) { endAnim(); side = p % 2; goSpread(Math.floor(p / 2)); }
+  function step(dir) {
+    if (!single) { if (!flip(dir)) return false; side = 0; return true; }
+    if (anim) return false;
+    if (dir > 0) {
+      if (side === 0 && pages[2 * spread + 1]) { side = 1; show(); return true; }
+      if (flip(1)) { side = 0; return true; }
+    } else {
+      if (side === 1) { side = 0; show(); return true; }
+      if (flip(-1)) { side = 1; return true; }
+    }
+    return false;
+  }
+
+  function endAnim() {
+    if (!anim) return;
+    var a = anim; anim = null; pivot.visible = false;
+    spread += a.dir; show();
+    if (a.done) a.done();
+  }
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (anim) {
+      var t = Math.min(1, (now - anim.start) / anim.dur);
+      var e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      bend(anim.dir > 0 ? e : 1 - e);
+      if (t >= 1) endAnim();
+    }
+    placeCam(false);
+    renderer.render(scene, camera);
+  }
+
+  // ---------- read aloud ----------
+  var synth = window.speechSynthesis, voices = [], reading = false, token = 0, keep = [], restartT = null;
+  function vscore(v) {
+    var s = 0, n = v.name;
+    if (/natural|neural/i.test(n)) s += 20;
+    if (/online/i.test(n)) s += 8;
+    if (/premium|enhanced|siri/i.test(n)) s += 14;
+    if (/google/i.test(n)) s += 9;
+    if (/desktop/i.test(n)) s -= 5;
+    return s;
+  }
+  function loadVoices() {
+    if (!synth) return;
+    var all = synth.getVoices();
+    voices = all.filter(function (v) { return v.lang && v.lang.toLowerCase().indexOf(lang) === 0; })
+                .sort(function (a, b) { return vscore(b) - vscore(a); });
+    vsel.innerHTML = ''; vsel.style.display = voices.length ? '' : 'none';
+    voices.forEach(function (v, i) {
+      var o = document.createElement('option'); o.value = v.name;
+      o.textContent = (vscore(v) >= 14 ? '\u2605 ' : '') + v.name.replace(/^Microsoft\s+/, '') + ' (' + v.lang + ')';
+      vsel.appendChild(o);
+    });
+    var want = st.voice[lang];
+    if (want && voices.some(function (v) { return v.name === want; })) vsel.value = want;
+    else if (voices.length) vsel.value = voices[0].name;
+  }
+  function voice() { var n = vsel.value; for (var i = 0; i < voices.length; i++) if (voices[i].name === n) return voices[i]; return null; }
+  function chunks(text, max) {
+    var sents = text.match(/[^.!?;:]+[.!?;:]*["'\u201d\u2019\u00bb)\]]*\s*/g) || [text], out = [], cur = '';
+    sents.forEach(function (s) {
+      while (s.length > max) {
+        var cut = s.lastIndexOf(',', max); if (cut < 80) cut = s.lastIndexOf(' ', max); if (cut < 40) cut = max;
+        if (cur) { out.push(cur); cur = ''; }
+        out.push(s.slice(0, cut + 1)); s = s.slice(cut + 1);
+      }
+      if ((cur + s).length > max) { out.push(cur); cur = s; } else cur += s;
+    });
+    if (cur.trim()) out.push(cur);
+    return out.filter(function (c) { return c.replace(/[\s.]/g, '').length; });
+  }
+  function pageText(pi) { return pages[pi].text.join(' ').replace(/\u2022\s*/g, '').replace(/\s+\.\s*/g, '. ').replace(/\.\.+/g, '.').trim(); }
+  // The end of a sentence that began on the page before: it is read with that page, so the voice does not stop mid-sentence.
+  function carried(pi) {
+    if (!pages[pi] || !pages[pi - 1] || pages[pi].ch < 0 || pages[pi].ch !== pages[pi - 1].ch) return '';
+    if (/[.!?:;]["'\u201d\u2019\u00bb)\]]*$/.test(pageText(pi - 1))) return '';
+    var m = pageText(pi).match(/^[\s\S]*?[^A-Z\s][.!?]["'\u201d\u2019\u00bb)\]]*(?=\s|$)/);
+    return m && m[0].length <= 500 ? m[0] : '';
+  }
+  // Chrome cuts off Google voices after about 15 seconds, so they get shorter pieces.
+  function maxLen() { var v = voice(); return v && /google/i.test(v.name) ? 160 : 240; }
+  function readPage(pi, my, from) {
+    if (my !== token) return;
+    if (pi >= pages.length) { stopReading(); return; }
+    if (side !== pi % 2) { side = pi % 2; show(); }
+    var max = maxLen(), parts = chunks(pageText(pi).slice(carried(pi).length) + ' ' + carried(pi + 1), max);
+    var k = from || 0;
+    function next() {
+      if (my !== token) return;
+      if (k >= parts.length) {
+        var np = pi + 1;
+        if (np >= pages.length) { st.readAt = null; save(); stopReading(); return; }
+        if (np % 2 === 0) { side = 0; if (!flip(1, function () { readPage(np, my); })) stopReading(); }
+        else readPage(np, my);
+        return;
+      }
+      st.readAt = { lang: lang, page: pi, n: pages.length, k: k, max: max }; save();
+      var u = new SpeechSynthesisUtterance(parts[k]);
+      var v = voice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = lang === 'es' ? 'es-ES' : 'en-US';
+      u.rate = parseFloat(rate.value) || 1;
+      var silent = setTimeout(function () { if (my === token) toast(UI[lang].noVoice, 8000); }, 10000);
+      u.onstart = function () { clearTimeout(silent); };
+      u.onend = function () { clearTimeout(silent); if (my !== token) return; k++; next(); };
+      u.onerror = function (e) {
+        clearTimeout(silent);
+        if (my !== token) return;
+        stopReading();
+        if (e.error !== 'interrupted' && e.error !== 'canceled') toast(UI[lang].voiceErr, 7000);
+      };
+      keep = [u];
+      synth.speak(u);
+    }
+    next();
+  }
+  function startReading() {
+    clearTimeout(restartT);
+    if (!synth || (!voices.length && synth.getVoices().length)) { stopReading(); toast(UI[lang].noVoice, 8000); return; }
+    endAnim();
+    token++; synth.cancel(); reading = true; playBtn.classList.add('on'); labels();
+    var start = 2 * spread + side, at = st.readAt, my = token;
+    var same = at && at.lang === lang && at.page === start && at.n === pages.length && at.max === maxLen();
+    setTimeout(function () { readPage(start, my, same ? at.k : 0); }, 120);
+  }
+  function stopReading() { clearTimeout(restartT); token++; reading = false; if (synth) synth.cancel(); playBtn.classList.remove('on'); labels(); }
+  window.addEventListener('pagehide', stopReading);
+
+  // ---------- controls ----------
+  var toc = document.getElementById('toc'), info = document.getElementById('info'), vsel = document.getElementById('voice');
+  var progi = document.getElementById('progi');
+  var rate = document.getElementById('rate'), playBtn = document.getElementById('play'), langBtn = document.getElementById('lang');
+  rate.value = st.rate;
+  function labels() {
+    var U = UI[lang];
+    document.documentElement.lang = lang;
+    document.getElementById('btitle').textContent = B[lang].title.split(':')[0];
+    playBtn.textContent = reading ? U.pause : U.play;
+    langBtn.textContent = U.other;
+    langBtn.style.display = (B.en.chapters.length && B.es.chapters.length) ? '' : 'none';
+  }
+  function fillToc() {
+    var L = B[lang], U = UI[lang];
+    toc.innerHTML = '<option value="-1">' + U.contents + '</option>';
+    L.chapters.forEach(function (c, i) {
+      var o = document.createElement('option'); o.value = String(i);
+      o.textContent = (c.n ? c.n + '. ' : '') + c.title; toc.appendChild(o);
+    });
+  }
+  function userNav(fn) { var was = reading; if (was) stopReading(); fn(); if (was) { reading = true; playBtn.classList.add('on'); labels(); restartT = setTimeout(startReading, anim ? 850 : 50); } }
+  document.getElementById('next').onclick = function () { userNav(function () { step(1); }); };
+  document.getElementById('prev').onclick = function () { userNav(function () { step(-1); }); };
+  toc.onchange = function () { var v = parseInt(toc.value, 10); userNav(function () { goPage(v < 0 ? 1 : chapterStart[v]); }); };
+  playBtn.onclick = function () { reading ? stopReading() : startReading(); };
+  vsel.onchange = function () { st.voice[lang] = vsel.value; save(); if (reading) startReading(); };
+  rate.onchange = function () { st.rate = parseFloat(rate.value); save(); if (reading) startReading(); };
+  langBtn.onclick = function () {
+    stopReading(); endAnim(); savePos();
+    var ch = st.pos[lang].ch;
+    lang = lang === 'en' ? 'es' : 'en';
+    setup(ch);
+  };
+  window.addEventListener('keydown', function (e) {
+    if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); userNav(function () { step(1); }); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); userNav(function () { step(-1); }); }
+    else if (e.key === ' ') { e.preventDefault(); playBtn.onclick(); }
+    else if (e.key === '+' || e.key === '=') zoom(1);
+    else if (e.key === '-') zoom(-1);
+  });
+  function zoom(d) {
+    var i = ZL.indexOf(Z) + d;
+    if (i < 0 || i >= ZL.length) return;
+    stopReading(); endAnim(); savePos();
+    var at = st.pos[lang];
+    Z = ZL[i]; st.zoom = Z; metrics(); buildPages(); clearTex();
+    goPage(posPage(at));
+  }
+  document.getElementById('zin').onclick = function () { zoom(1); };
+  document.getElementById('zout').onclick = function () { zoom(-1); };
+  var fullBtn = document.getElementById('full'), root = document.documentElement;
+  if (!root.requestFullscreen) fullBtn.style.display = 'none';
+  fullBtn.onclick = function () {
+    try { var r = document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen(); if (r && r.catch) r.catch(function () {}); } catch (e) {}
+  };
+  var wheelT = 0;
+  stage.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var now = Date.now(); if (now - wheelT < 500 || Math.abs(e.deltaY) < 8) return; wheelT = now;
+    userNav(function () { step(e.deltaY > 0 ? 1 : -1); });
+  }, { passive: false });
+  var tx = null;
+  renderer.domElement.addEventListener('click', function (e) {
+    var r = renderer.domElement.getBoundingClientRect();
+    var dir = (e.clientX - r.left) > r.width / 2 ? 1 : -1;
+    userNav(function () { step(dir); });
+  });
+  renderer.domElement.addEventListener('touchstart', function (e) { tx = e.touches[0].clientX; }, { passive: true });
+  renderer.domElement.addEventListener('touchend', function (e) {
+    if (tx === null) return; var dx = e.changedTouches[0].clientX - tx; tx = null;
+    if (Math.abs(dx) > 40) userNav(function () { step(dx < 0 ? 1 : -1); });
+  });
+
+  var toastEl = document.getElementById('toast'), toastT = null;
+  function toast(msg, ms) { toastEl.textContent = msg; toastEl.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(function () { toastEl.classList.remove('show'); }, ms || 4000); }
+
+  function setup(keepCh) {
+    buildPages(); clearTex(); fillToc(); labels(); loadVoices();
+    var saved = st.pos[lang], target = posPage(saved);
+    if (keepCh !== undefined && keepCh >= 0 && !(saved && saved.ch === keepCh)) target = chapterStart[keepCh];
+    side = target % 2;
+    spread = Math.floor(target / 2);
+    show();
+    return saved;
+  }
+
+  if (synth) synth.onvoiceschanged = function () { loadVoices(); };
+  resize();
+  var saved = setup();
+  requestAnimationFrame(loop);
+  setTimeout(function () {
+    if (saved && saved.page > 1) {
+      var ch = curCh(), c = B[lang].chapters[ch];
+      toast(UI[lang].back + (c ? (c.n ? UI[lang].chapter + ' ' + c.n + ', ' : '') + c.title : '') + ' (' + UI[lang].page + ' ' + Math.max(1, 2 * spread + (single ? side : 0) - 1) + ')', 5000);
+    } else if (synth && !voices.some(function (v) { return vscore(v) >= 14; })) {
+      toast(UI[lang].hint, 7000);
+    }
+  }, 600);
+})();
+</script>
+</body>
+</html>
