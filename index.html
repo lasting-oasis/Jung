@@ -60,6 +60,7 @@
 <div id="toast"></div>
 <script src="vendor/three.min.js"></script>
 <script src="book-data.js" charset="utf-8"></script>
+<script src="audio/audio-data.js" charset="utf-8"></script>
 <script>
 (function () {
   var B = window.BOOK;
@@ -68,12 +69,12 @@
     return;
   }
   var UI = {
-    en: { chapter: 'Chapter', part: 'Part', contents: 'Contents', play: '\u25B6 Read aloud', pause: '\u275A\u275A Pause', page: 'Page', other: 'Espa\u00f1ol',
+    en: { rec: 'Recorded voice', recErr: 'The recording could not load. Using a device voice instead.', chapter: 'Chapter', part: 'Part', contents: 'Contents', play: '\u25B6 Read aloud', pause: '\u275A\u275A Pause', page: 'Page', other: 'Espa\u00f1ol',
           back: 'Welcome back: continuing at ', hint: 'For the most natural voice, open this page in Microsoft Edge and pick a voice marked Natural.',
           noVoice: 'This device has no English voice for reading aloud. Try Microsoft Edge, or add a voice in the device settings.',
           voiceErr: 'That voice could not play. Pick another voice and press Read aloud again.',
           noGl: 'This book needs 3D graphics (WebGL), which are turned off or missing in this browser. Try another browser, or turn on hardware acceleration in its settings.' },
-    es: { chapter: 'Cap\u00edtulo', part: 'Parte', contents: 'Contenido', play: '\u25B6 Leer en voz alta', pause: '\u275A\u275A Pausa', page: 'P\u00e1gina', other: 'English',
+    es: { rec: 'Voz grabada', recErr: 'No se pudo cargar la grabaci\u00f3n. Se usa una voz del dispositivo.', chapter: 'Cap\u00edtulo', part: 'Parte', contents: 'Contenido', play: '\u25B6 Leer en voz alta', pause: '\u275A\u275A Pausa', page: 'P\u00e1gina', other: 'English',
           back: 'Bienvenido de nuevo: contin\u00faa en ', hint: 'Para la voz m\u00e1s natural, abre esta p\u00e1gina en Microsoft Edge y elige una voz marcada Natural.',
           noVoice: 'Este dispositivo no tiene una voz en espa\u00f1ol para leer en voz alta. Prueba Microsoft Edge o a\u00f1ade una voz en los ajustes del dispositivo.',
           voiceErr: 'No se pudo usar esa voz. Elige otra y pulsa de nuevo Leer en voz alta.',
@@ -129,20 +130,21 @@
   function buildPages() {
     var L = B[lang], U = UI[lang];
     pages = []; chapterStart = {};
-    var pg = null, y = 0;
-    function newPage(ch, head) { pg = { ch: ch, head: head || '', items: [], text: [] }; pages.push(pg); y = TOP; }
+    var pg = null, y = 0, blk = -1, part = 0;
+    function newPage(ch, head) { pg = { ch: ch, head: head || '', items: [], text: [], blk: blk, part: part }; pages.push(pg); y = TOP; }
     function centered(lines, font, lh, color) {
       lines.forEach(function (s) { pg.items.push({ s: s, font: font, x: PW / 2, y: y, align: 'center', color: color }); y += lh; });
     }
     function flow(text, font, lh, indent, before, color, speak) {
       var lines = wrap(text, font, PW - 2 * M - indent);
-      y += before;
+      y += before; part = 0;
       lines.forEach(function (s, i) {
         if (y + lh > BOTTOM) { newPage(pg.ch, pg.head); }
         pg.items.push({ s: s, font: font, x: M + indent, y: y, color: color });
         if (speak !== false) pg.text.push(s);
-        y += lh;
+        y += lh; part = (i + 1) / lines.length;
       });
+      part = 0;
     }
     // title page
     newPage(-1, '');
@@ -167,6 +169,7 @@
         centered(wrap(c.partTitle, F.big, PW - 2 * M), F.big, 76, '#3a2414');
         pg.text.push(U.part + ' ' + c.part + '. ' + c.partTitle + '.');
       }
+      blk = -1; part = 0;
       newPage(ci, c.title);
       chapterStart[ci] = pages.length - 1;
       y = TOP + 60 / Z;
@@ -174,7 +177,8 @@
       var tl = wrap(c.title, F.title, PW - 2 * M);
       centered(tl, F.title, 62, '#3a2414'); pg.text.push(c.title + '.');
       y += 40;
-      parseMd(c.md).forEach(function (b) {
+      parseMd(c.md).forEach(function (b, bi) {
+        blk = bi;
         if (b.t === 'h') { if (y + 140 > BOTTOM) newPage(ci, c.title); flow(b.s, F.h2, 48, 0, 26, '#5a3418'); pg.text.push('.'); y += 6; }
         else if (b.t === 'li') { flow('\u2022 ' + b.s, F.body, 48, 22, 6); if (!/[.!?:;]$/.test(b.s)) pg.text.push('.'); }
         else if (b.t === 'q') flow(b.s, F.ital, 48, 40, 14, '#4a3a2c');
@@ -386,21 +390,26 @@
     return s;
   }
   function loadVoices() {
-    if (!synth) return;
-    var all = synth.getVoices();
+    var all = synth ? synth.getVoices() : [];
     voices = all.filter(function (v) { return v.lang && v.lang.toLowerCase().indexOf(lang) === 0; })
                 .sort(function (a, b) { return vscore(b) - vscore(a); });
-    vsel.innerHTML = ''; vsel.style.display = voices.length ? '' : 'none';
+    vsel.innerHTML = ''; vsel.style.display = voices.length || recs() ? '' : 'none';
+    if (recs()) {
+      var ro = document.createElement('option'); ro.value = REC;
+      ro.textContent = '\u2605 ' + UI[lang].rec + ' (' + UI[lang].chapter + ' ' + Object.keys(recs()).join(', ') + ')';
+      vsel.appendChild(ro);
+    }
     voices.forEach(function (v, i) {
       var o = document.createElement('option'); o.value = v.name;
       o.textContent = (vscore(v) >= 14 ? '\u2605 ' : '') + v.name.replace(/^Microsoft\s+/, '') + ' (' + v.lang + ')';
       vsel.appendChild(o);
     });
     var want = st.voice[lang];
-    if (want && voices.some(function (v) { return v.name === want; })) vsel.value = want;
+    if (recs() && st.rec !== false) vsel.value = REC;
+    else if (want && voices.some(function (v) { return v.name === want; })) vsel.value = want;
     else if (voices.length) vsel.value = voices[0].name;
   }
-  function voice() { var n = vsel.value; for (var i = 0; i < voices.length; i++) if (voices[i].name === n) return voices[i]; return null; }
+  function voice() { var n = vsel.value === REC ? st.voice[lang] || '' : vsel.value; for (var i = 0; i < voices.length; i++) if (voices[i].name === n) return voices[i]; return vsel.value === REC && voices.length ? voices[0] : null; }
   function chunks(text, max) {
     var sents = text.match(/[^.!?;:]+[.!?;:]*["'\u201d\u2019\u00bb)\]]*\s*/g) || [text], out = [], cur = '';
     sents.forEach(function (s) {
@@ -424,8 +433,78 @@
   }
   // Chrome cuts off Google voices after about 15 seconds, so they get shorter pieces.
   function maxLen() { var v = voice(); return v && /google/i.test(v.name) ? 160 : 240; }
+  // ---------- recorded chapters: a real audio file, so it goes on when the phone locks or the reader switches apps ----------
+  var REC = '__rec', audio = new Audio(), recCh = -1, recFail = false, away = false;
+  audio.preload = 'none';
+  function recs() { return window.BOOK_AUDIO && window.BOOK_AUDIO[lang]; }
+  function recOf(ch) { var c = B[lang].chapters[ch]; return !recFail && recs() && vsel.value === REC && c && recs()[c.n] || null; }
+  function pageTime(pi) {
+    var p = pages[pi], t = recs()[B[lang].chapters[p.ch].n].t;
+    if (p.blk < 0 || pi <= chapterStart[p.ch]) return 0;
+    var a = t[p.blk], b = t[p.blk + 1] === undefined ? a : t[p.blk + 1];
+    return a + (b - a) * p.part;
+  }
+  function pageAt(ch, t) {
+    var pi = chapterStart[ch];
+    while (pages[pi + 1] && pages[pi + 1].ch === ch && pages[pi + 1].blk >= 0 && pageTime(pi + 1) <= t) pi++;
+    return pi;
+  }
+  function playRec(pi, my) {
+    var ch = pages[pi].ch, c = B[lang].chapters[ch], url = new URL(recOf(ch).src, location.href).href, at = st.recAt;
+    var t = at && at.lang === lang && at.ch === ch && pageAt(ch, at.t) === pi ? at.t : pageTime(pi);
+    recCh = ch;
+    if (audio.src !== url) audio.src = url;
+    audio.defaultPlaybackRate = audio.playbackRate = parseFloat(rate.value) || 1;
+    if (audio.readyState >= 1) audio.currentTime = t;
+    else audio.addEventListener('loadedmetadata', function () { if (recCh === ch) audio.currentTime = t; }, { once: true });
+    if ('mediaSession' in navigator && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({
+      title: UI[lang].chapter + ' ' + c.n + ': ' + c.title, artist: B[lang].title.split(':')[0],
+      artwork: [{ src: new URL('audio/cover.png', location.href).href, sizes: '512x512', type: 'image/png' }] });
+    var p = audio.play();
+    if (p && p.catch) p.catch(function (e) {
+      if (my !== token || e.name === 'AbortError') return;
+      recCh = -1; recFail = true; toast(UI[lang].recErr, 6000); readPage(pi, my);
+    });
+  }
+  function follow() {
+    if (recCh < 0 || anim || (audio.readyState < 1)) return;
+    var pi = pageAt(recCh, audio.currentTime), cur = 2 * spread + side;
+    if (audio.seeking) return;
+    st.recAt = { lang: lang, ch: recCh, t: audio.currentTime };
+    if (document.hidden) {
+      away = true;
+      st.pos[lang] = { page: pi, ch: recCh, n: pages.length, frac: (pi - chapterStart[recCh]) / chLen(recCh) };
+      save(); return;
+    }
+    if (pi === cur) { away = false; save(); return; }
+    if (!away && pi === cur + 1 && pi % 2 === 0) { side = 0; flip(1); }
+    else goPage(pi);
+    away = false;
+  }
+  audio.addEventListener('timeupdate', function () { if (reading) follow(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && recCh >= 0 && away) follow(); });
+  // The lock screen, headphones or a phone call can pause and resume the recording too.
+  audio.addEventListener('play', function () { if (recCh >= 0) { reading = true; playBtn.classList.add('on'); labels(); } });
+  audio.addEventListener('pause', function () { if (recCh >= 0 && reading && !audio.ended) { reading = false; playBtn.classList.remove('on'); labels(); save(); } });
+  audio.addEventListener('ended', function () {
+    if (recCh < 0) return;
+    var np = chapterStart[recCh] + chLen(recCh), my = ++token;
+    while (pages[np - 1] && pages[np - 1].ch !== recCh) np--;
+    recCh = -1; st.recAt = null; save();
+    if (!pages[np] || pages[np].ch < 0) { stopReading(); return; }
+    goPage(np); readPage(np, my);
+  });
+  if ('mediaSession' in navigator) {
+    var jump = function (d) { if (recCh >= 0) audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d)); };
+    var MH = { play: function () { if (recCh >= 0) audio.play(); }, pause: function () { audio.pause(); },
+               seekbackward: function (d) { jump(-(d.seekOffset || 15)); }, seekforward: function (d) { jump(d.seekOffset || 30); },
+               seekto: function (d) { if (recCh >= 0) audio.currentTime = d.seekTime; } };
+    Object.keys(MH).forEach(function (k) { try { navigator.mediaSession.setActionHandler(k, MH[k]); } catch (e) {} });
+  }
+
   function readPage(pi, my, from) {
     if (my !== token) return;
+    if (pages[pi] && pages[pi].ch >= 0 && recOf(pages[pi].ch)) { playRec(pi, my); return; }
     if (pi >= pages.length) { stopReading(); return; }
     if (side !== pi % 2) { side = pi % 2; show(); }
     var max = maxLen(), parts = chunks(pageText(pi).slice(carried(pi).length) + ' ' + carried(pi + 1), max);
@@ -459,6 +538,13 @@
   }
   function startReading() {
     clearTimeout(restartT);
+    var here = 2 * spread + side;
+    if (pages[here] && pages[here].ch >= 0) recFail = false;
+    if (pages[here] && pages[here].ch >= 0 && recOf(pages[here].ch)) {
+      endAnim(); token++; if (synth) synth.cancel();
+      reading = true; playBtn.classList.add('on'); labels();
+      playRec(2 * spread + side, token); return;
+    }
     if (!synth || (!voices.length && synth.getVoices().length)) { stopReading(); toast(UI[lang].noVoice, 8000); return; }
     endAnim();
     token++; synth.cancel(); reading = true; playBtn.classList.add('on'); labels();
@@ -466,8 +552,8 @@
     var same = at && at.lang === lang && at.page === start && at.n === pages.length && at.max === maxLen();
     setTimeout(function () { readPage(start, my, same ? at.k : 0); }, 120);
   }
-  function stopReading() { clearTimeout(restartT); token++; reading = false; if (synth) synth.cancel(); playBtn.classList.remove('on'); labels(); }
-  window.addEventListener('pagehide', stopReading);
+  function stopReading() { clearTimeout(restartT); token++; reading = false; audio.pause(); recCh = -1; if (synth) synth.cancel(); playBtn.classList.remove('on'); labels(); }
+  window.addEventListener('pagehide', function () { if (recCh >= 0) save(); else stopReading(); });
 
   // ---------- controls ----------
   var toc = document.getElementById('toc'), info = document.getElementById('info'), vsel = document.getElementById('voice');
@@ -495,8 +581,11 @@
   document.getElementById('prev').onclick = function () { userNav(function () { step(-1); }); };
   toc.onchange = function () { var v = parseInt(toc.value, 10); userNav(function () { goPage(v < 0 ? 1 : chapterStart[v]); }); };
   playBtn.onclick = function () { reading ? stopReading() : startReading(); };
-  vsel.onchange = function () { st.voice[lang] = vsel.value; save(); if (reading) startReading(); };
-  rate.onchange = function () { st.rate = parseFloat(rate.value); save(); if (reading) startReading(); };
+  vsel.onchange = function () {
+    st.rec = vsel.value === REC; if (!st.rec) st.voice[lang] = vsel.value;
+    save(); if (reading) { stopReading(); startReading(); }
+  };
+  rate.onchange = function () { st.rate = parseFloat(rate.value); save(); if (recCh >= 0) audio.defaultPlaybackRate = audio.playbackRate = st.rate; else if (reading) startReading(); };
   langBtn.onclick = function () {
     stopReading(); endAnim(); savePos();
     var ch = st.pos[lang].ch;

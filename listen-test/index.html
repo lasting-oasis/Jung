@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Listen: Jung in Plain Language, Chapter 1</title>
-<link rel="icon" href="cover.png">
-<link rel="apple-touch-icon" href="cover.png">
+<link rel="icon" href="../audio/cover.png">
+<link rel="apple-touch-icon" href="../audio/cover.png">
 <style>
   body { margin: 0; background: #17110d; color: #f3e9d6; font: 17px/1.5 Georgia, "Times New Roman", serif; }
   main { max-width: 560px; margin: 0 auto; padding: 28px 18px 48px; }
@@ -27,7 +27,7 @@
 <main>
   <h1>Chapter 1: The undiscovered self</h1>
   <p>Jung in Plain Language. Press play, then lock your phone or switch apps.</p>
-  <audio id="a" controls preload="metadata" src="en-01.mp3"></audio>
+  <audio id="a" controls preload="metadata" src="../audio/en-01.mp3"></audio>
   <div class="row">
     <button id="back">Back 15 s</button>
     <button id="fwd">Forward 30 s</button>
@@ -63,7 +63,7 @@
   // Lock screen controls
   if ('mediaSession' in navigator) {
     var m = navigator.mediaSession;
-    m.metadata = new MediaMetadata({ title: 'Chapter 1: The undiscovered self', artist: 'Jung in Plain Language', artwork: [{ src: new URL('cover.png', location.href).href, sizes: '512x512', type: 'image/png' }] });
+    m.metadata = new MediaMetadata({ title: 'Chapter 1: The undiscovered self', artist: 'Jung in Plain Language', artwork: [{ src: new URL("../audio/cover.png", location.href).href, sizes: '512x512', type: 'image/png' }] });
     var H = { play: function () { a.play(); }, pause: function () { a.pause(); },
       seekbackward: function (d) { seek(a.currentTime - (d.seekOffset || 15)); }, seekforward: function (d) { seek(a.currentTime + (d.seekOffset || 30)); },
       seekto: function (d) { seek(d.seekTime); } };
